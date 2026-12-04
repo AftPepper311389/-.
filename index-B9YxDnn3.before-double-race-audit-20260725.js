@@ -1054,7 +1054,8 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
     intervalMs: 250,
     lastArrowCount: null,
     lastPlayerCount: null,
-    lastArrowKeys: []
+    lastArrowKeys: [],
+    lastArrowHitStates: Object.create(null)
   };
 
   const now = () => Date.now();
@@ -1122,6 +1123,18 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
         (self.rigidBody && self.rigidBody.velocity) ||
         self.velocity || self.serverVelocity
       );
+      const cameraCandidates = [
+        ["game.camera", game.camera], ["game.activeCamera", game.activeCamera],
+        ["game.cameraController.camera", game.cameraController && game.cameraController.camera],
+        ["game.renderer.camera", game.renderer && game.renderer.camera], ["self.camera", self && self.camera]
+      ].filter(entry => entry[1] && (typeof entry[1] === "object" || typeof entry[1] === "function"))
+        .map(entry => {
+          const camera = entry[1], rot = camera.rotation || null, quat = camera.quaternion || null;
+          return { source: entry[0], position: vector(camera.position || camera.pos),
+            rotation: rot ? { x: finite(rot.x), y: finite(rot.y), z: finite(rot.z), order: typeof rot.order === "string" ? rot.order : null } : null,
+            quaternion: quat ? { x: finite(quat.x), y: finite(quat.y), z: finite(quat.z), w: finite(quat.w) } : null,
+            fov: finite(camera.fov), zoom: finite(camera.zoom), near: finite(camera.near), far: finite(camera.far), aspect: finite(camera.aspect) };
+        });
 
       let flaggedFly = 0;
       let invalidPosition = 0;
@@ -1158,7 +1171,12 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
           historyFrames: history.length,
           historyDisplacement: distance(p, historyPosition),
           ping: finite(player.ping),
-          validPosition: player.hasValidPosition !== false
+          validPosition: player.hasValidPosition !== false,
+          visibility: {
+            visible: typeof player.visible === "boolean" ? player.visible : (typeof player.isVisible === "boolean" ? player.isVisible : null),
+            occluded: typeof player.occluded === "boolean" ? player.occluded : (typeof player.isOccluded === "boolean" ? player.isOccluded : null),
+            visibilitySource: ["visible", "isVisible", "occluded", "isOccluded"].filter(key => typeof player[key] === "boolean")
+          }
         });
       }
 
@@ -1196,6 +1214,17 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
         manager.oldPlayerArrows.forEach((arrow, index) => addArrow(arrow, "old:" + index));
       }
       const arrowCount = arrowRows.length;
+      const nextArrowHitStates = Object.create(null);
+      for (let index = 0; index < arrowRows.length; index++) {
+        const arrow = arrowRows[index];
+        const key = arrow.arrowId !== null ? arrow.group + ":" + arrow.arrowId : arrow.group + ":" + index;
+        const previous = state.lastArrowHitStates[key];
+        const current = { world: arrow.didHitWorld, player: arrow.didHitPlayer };
+        if (previous && !previous.world && current.world) pushEvent("arrow_world_hit_observed", { key });
+        if (previous && !previous.player && current.player) pushEvent("arrow_player_hit_observed", { key });
+        nextArrowHitStates[key] = current;
+      }
+      state.lastArrowHitStates = nextArrowHitStates;
       const arrowKeys = arrowRows.map((arrow, index) =>
         arrow.arrowId !== null ? arrow.group + ":" + arrow.arrowId :
         arrow.group + ":" + index + ":" + String(arrow.existingTime)
@@ -1235,6 +1264,12 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
           maxServerPredictionDelta: movement.length ? maxServerPredictionDelta : null,
           // Raw measurements only; game-specific speed limits are intentionally not assumed.
           players: movement
+        },
+        cameraCandidates: cameraCandidates,
+        visibilitySummary: {
+          playersWithVisibilityFlags: movement.filter(row => row.visibility.visibilitySource.length > 0).length,
+          visibleTrue: movement.filter(row => row.visibility.visible === true).length,
+          occludedTrue: movement.filter(row => row.visibility.occluded === true).length
         },
         self: self ? {
           position: selfPos,
