@@ -1163,6 +1163,18 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
         const historyPosition = history.length > 1 ? vector(history[1]) : null;
         movement.push({
           isSelf: player === self,
+          // Identity/team/visibility values are copied only when the game already exposes them.
+          playerId: player.id !== undefined && player.id !== null ? String(player.id) : null,
+          username: typeof player.username === "string" ? player.username.slice(0, 80) :
+            (typeof player.name === "string" ? player.name.slice(0, 80) : null),
+          team: player.team !== undefined && (typeof player.team === "string" || typeof player.team === "number")
+            ? String(player.team) : null,
+          visibleFlag: typeof player.visible === "boolean" ? player.visible :
+            (typeof player.isVisible === "boolean" ? player.isVisible : null),
+          occludedFlag: typeof player.occluded === "boolean" ? player.occluded :
+            (typeof player.isOccluded === "boolean" ? player.isOccluded : null),
+          inViewFlag: typeof player.inView === "boolean" ? player.inView :
+            (typeof player.inFrustum === "boolean" ? player.inFrustum : null),
           position: p,
           velocity: v,
           predictedServerVelocity: vector(player.predictedServerVelocity),
@@ -1252,8 +1264,37 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
       state.lastArrowCount = arrowCount;
       state.lastPlayerCount = players.length;
 
+      // Camera state is observational only; no camera or renderer methods are invoked.
+      const cameraCandidates = [
+        ["game.camera", game.camera],
+        ["game.activeCamera", game.activeCamera],
+        ["game.cameraController.camera", game.cameraController && game.cameraController.camera],
+        ["game.renderer.camera", game.renderer && game.renderer.camera],
+        ["self.camera", self && self.camera]
+      ];
+      const cameraRows = [];
+      for (const entry of cameraCandidates) {
+        const camera = entry[1];
+        if (!camera || (typeof camera !== "object" && typeof camera !== "function")) continue;
+        const rot = camera.rotation || null;
+        const quat = camera.quaternion || null;
+        cameraRows.push({
+          source: entry[0],
+          position: vector(camera.position || camera.pos),
+          rotation: rot ? { x: finite(rot.x), y: finite(rot.y), z: finite(rot.z),
+            order: typeof rot.order === "string" ? rot.order : null } : null,
+          quaternion: quat ? { x: finite(quat.x), y: finite(quat.y),
+            z: finite(quat.z), w: finite(quat.w) } : null,
+          fov: finite(camera.fov), zoom: finite(camera.zoom),
+          near: finite(camera.near), far: finite(camera.far), aspect: finite(camera.aspect),
+          hasWorldMatrix: !!camera.matrixWorld,
+          hasProjectionMatrix: !!camera.projectionMatrix
+        });
+      }
+
       const record = {
         t: now(),
+        cameraCandidates: cameraRows,
         playerCount: players.length,
         flyFlagCount: flaggedFly,
         invalidPositionCount: invalidPosition,
