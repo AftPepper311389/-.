@@ -1074,6 +1074,19 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
     : value < 50 ? "25-50m"
     : value < 100 ? "50-100m" : "100m+";
 
+  // Bounded structural inspection only: never invokes unknown game methods.
+  const describeObject = value => {
+    if (!value || (typeof value !== "object" && typeof value !== "function")) return null;
+    try {
+      const own = Object.keys(value).slice(0, 80);
+      const proto = Object.getPrototypeOf(value);
+      const inherited = proto ? Object.getOwnPropertyNames(proto).slice(0, 80) : [];
+      return { ownKeys: own, prototypeKeys: inherited };
+    } catch (_) {
+      return { unavailable: true };
+    }
+  };
+
   function getGame() {
     try {
       return typeof po === "function" &&
@@ -1113,14 +1126,34 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
       let invalidPosition = 0;
       let nearbyBuckets = { "0-10m": 0, "10-25m": 0, "25-50m": 0,
         "50-100m": 0, "100m+": 0, unknown: 0 };
+      const movement = [];
+      let maxObservedSpeed = 0;
+      let maxServerPredictionDelta = 0;
 
       for (const player of players) {
         if (!player) continue;
         if (player.fly === true || player.isFlying === true) flaggedFly++;
         if (player.hasValidPosition === false) invalidPosition++;
-        if (self && player === self) continue;
         const p = vector(player.pos || player.position || player.serverPos);
-        nearbyBuckets[bucket(distance(selfPos, p))]++;
+        if (self && player !== self) nearbyBuckets[bucket(distance(selfPos, p))]++;
+        const v = vector((player.rigidBody && player.rigidBody.velocity) ||
+          player.velocity || player.serverVelocity);
+        const speed = v ? Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) : null;
+        if (speed !== null) maxObservedSpeed = Math.max(maxObservedSpeed, speed);
+        const server = vector(player.serverPos);
+        const predicted = vector(player.predictedServerPos);
+        const predictionDelta = distance(server, predicted);
+        if (predictionDelta !== null) maxServerPredictionDelta =
+          Math.max(maxServerPredictionDelta, predictionDelta);
+        movement.push({
+          isSelf: player === self,
+          position: p,
+          velocity: v,
+          speed: speed,
+          serverPredictionDelta: predictionDelta,
+          ping: finite(player.ping),
+          validPosition: player.hasValidPosition !== false
+        });
       }
 
       const arrows = game.arrowManager &&
@@ -1144,6 +1177,13 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
         flyFlagCount: flaggedFly,
         invalidPositionCount: invalidPosition,
         nearbyDistanceBuckets: nearbyBuckets,
+        movementSummary: {
+          observedPlayers: movement.length,
+          maxObservedSpeed: movement.length ? maxObservedSpeed : null,
+          maxServerPredictionDelta: movement.length ? maxServerPredictionDelta : null,
+          // Raw measurements only; game-specific speed limits are intentionally not assumed.
+          players: movement
+        },
         self: self ? {
           position: selfPos,
           velocity: velocity,
@@ -1265,7 +1305,15 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
         localPlayerAvailable: !!self,
         localPosition: self && vector(self.pos || self.position),
         cameraCandidates: cameras,
-        players: playerRows
+        players: playerRows,
+        runtimeShape: {
+          physics: describeObject(game.physics),
+          raycastCache: describeObject(game.physics && game.physics.getRayCastCache),
+          raycastMapColliders: describeObject(game.physics && game.physics.rayCastMapColliders),
+          arrowManager: describeObject(game.arrowManager),
+          renderer: describeObject(game.renderer),
+          cameraController: describeObject(game.cameraController)
+        }
       };
     },
     clear() {
