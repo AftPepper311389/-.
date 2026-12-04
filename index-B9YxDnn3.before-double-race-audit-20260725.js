@@ -1214,6 +1214,60 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
         events: state.events
       }, null, 2);
     },
+    inspect() {
+      const game = getGame();
+      if (!game) return { available: false, reason: "online_game_unavailable", t: now() };
+      const self = game.player || game.localPlayer || game.myPlayer || null;
+      const candidates = [
+        ["game.camera", game.camera],
+        ["game.activeCamera", game.activeCamera],
+        ["game.cameraController.camera", game.cameraController && game.cameraController.camera],
+        ["game.renderer.camera", game.renderer && game.renderer.camera],
+        ["self.camera", self && self.camera]
+      ];
+      const cameras = [];
+      for (const entry of candidates) {
+        const label = entry[0], camera = entry[1];
+        if (!camera || (typeof camera !== "object" && typeof camera !== "function")) continue;
+        const pos = vector(camera.position || camera.pos);
+        const rot = camera.rotation || null;
+        const quat = camera.quaternion || null;
+        const scalar = value => finite(value);
+        cameras.push({
+          source: label,
+          position: pos,
+          rotation: rot ? { x: scalar(rot.x), y: scalar(rot.y), z: scalar(rot.z), order: typeof rot.order === "string" ? rot.order : null } : null,
+          quaternion: quat ? { x: scalar(quat.x), y: scalar(quat.y), z: scalar(quat.z), w: scalar(quat.w) } : null,
+          fov: scalar(camera.fov),
+          zoom: scalar(camera.zoom),
+          near: scalar(camera.near),
+          far: scalar(camera.far),
+          aspect: scalar(camera.aspect)
+        });
+      }
+      const players = Array.isArray(game.players) ? game.players : [];
+      const playerRows = players.filter(Boolean).map(player => ({
+        isSelf: player === self,
+        position: vector(player.pos || player.position),
+        serverPosition: vector(player.serverPos),
+        predictedServerPosition: vector(player.predictedServerPos),
+        velocity: vector((player.rigidBody && player.rigidBody.velocity) || player.velocity || player.serverVelocity),
+        ping: finite(player.ping),
+        flyFlag: player.fly === true || player.isFlying === true,
+        hasValidPosition: player.hasValidPosition !== false,
+        alive: typeof player.isDead === "boolean" ? !player.isDead :
+          (typeof player.dead === "boolean" ? !player.dead : null)
+      }));
+      return {
+        available: true,
+        t: now(),
+        playerCount: players.length,
+        localPlayerAvailable: !!self,
+        localPosition: self && vector(self.pos || self.position),
+        cameraCandidates: cameras,
+        players: playerRows
+      };
+    },
     clear() {
       if (state.running) return false;
       state.samples.length = 0;
