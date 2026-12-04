@@ -1053,7 +1053,8 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
     maxEvents: 1200,
     intervalMs: 250,
     lastArrowCount: null,
-    lastPlayerCount: null
+    lastPlayerCount: null,
+    lastArrowKeys: []
   };
 
   const now = () => Date.now();
@@ -1145,24 +1146,75 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
         const predictionDelta = distance(server, predicted);
         if (predictionDelta !== null) maxServerPredictionDelta =
           Math.max(maxServerPredictionDelta, predictionDelta);
+        const history = Array.isArray(player.positionHistory) ? player.positionHistory : [];
+        const historyPosition = history.length > 1 ? vector(history[1]) : null;
         movement.push({
           isSelf: player === self,
           position: p,
           velocity: v,
+          predictedServerVelocity: vector(player.predictedServerVelocity),
           speed: speed,
           serverPredictionDelta: predictionDelta,
+          historyFrames: history.length,
+          historyDisplacement: distance(p, historyPosition),
           ping: finite(player.ping),
           validPosition: player.hasValidPosition !== false
         });
       }
 
-      const arrows = game.arrowManager &&
-        (Array.isArray(game.arrowManager.arrows) ? game.arrowManager.arrows :
-         Array.isArray(game.arrowManager.oldPlayerArrows) ? game.arrowManager.oldPlayerArrows : []);
-      const arrowCount = arrows ? arrows.length : null;
-
-      if (state.lastArrowCount !== null && arrowCount !== null &&
-          arrowCount !== state.lastArrowCount) {
+      const manager = game.arrowManager || null;
+      const arrowRows = [];
+      const addArrow = (arrow, groupKey) => {
+        if (!arrow || arrowRows.length >= 300) return;
+        const owner = arrow.shotBy || arrow.owner || arrow.player || null;
+        const objectPosition = arrow.obj && arrow.obj.position;
+        const position = vector(objectPosition || arrow.position || arrow.pos);
+        const arrowId = arrow.arrowId !== undefined && arrow.arrowId !== null
+          ? String(arrow.arrowId) : null;
+        arrowRows.push({
+          arrowId,
+          group: groupKey,
+          ownerId: owner && owner.id !== undefined ? String(owner.id) : null,
+          position,
+          existingTime: finite(arrow.existingTime),
+          didHitWorld: arrow.didHitWorld === true,
+          didHitPlayer: arrow.didHitPlayer === true,
+          hasTrail: !!arrow.trailMat
+        });
+      };
+      if (manager && manager.arrows && typeof manager.arrows.values === "function") {
+        let groupIndex = 0;
+        for (const group of manager.arrows.values()) {
+          if (group && typeof group.values === "function") {
+            for (const arrow of group.values()) addArrow(arrow, "active:" + groupIndex);
+          }
+          groupIndex++;
+          if (arrowRows.length >= 300) break;
+        }
+      }
+      if (manager && Array.isArray(manager.oldPlayerArrows)) {
+        manager.oldPlayerArrows.forEach((arrow, index) => addArrow(arrow, "old:" + index));
+      }
+      const arrowCount = arrowRows.length;
+      const arrowKeys = arrowRows.map((arrow, index) =>
+        arrow.arrowId !== null ? arrow.group + ":" + arrow.arrowId :
+        arrow.group + ":" + index + ":" + String(arrow.existingTime)
+      );
+      const previousArrowKeys = new Set(state.lastArrowKeys);
+      const currentArrowKeys = new Set(arrowKeys);
+      const addedArrows = arrowKeys.filter(key => !previousArrowKeys.has(key));
+      const removedArrows = state.lastArrowKeys.filter(key => !currentArrowKeys.has(key));
+      if (state.lastArrowKeys.length) {
+        if (addedArrows.length) pushEvent("arrow_observed", {
+          count: addedArrows.length, keys: addedArrows.slice(0, 40)
+        });
+        if (removedArrows.length) pushEvent("arrow_removed", {
+          count: removedArrows.length, keys: removedArrows.slice(0, 40)
+        });
+      }
+      state.lastArrowKeys = arrowKeys.slice(0, 300);
+      if (state.lastArrowCount !== null && arrowCount !== state.lastArrowCount &&
+          !addedArrows.length && !removedArrows.length) {
         pushEvent("arrow_count_changed", { from: state.lastArrowCount, to: arrowCount });
       }
       if (state.lastPlayerCount !== null && players.length !== state.lastPlayerCount) {
@@ -1193,7 +1245,8 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
           flyFlag: self.fly === true || self.isFlying === true,
           hasValidPosition: self.hasValidPosition !== false
         } : null,
-        arrowCount: arrowCount
+        arrowCount: arrowCount,
+        arrows: arrowRows
       };
 
       state.samples.push(record);
@@ -1323,6 +1376,7 @@ class ri extends ai{constructor(t,e,i,s){const n=new ce;super(t,n.obj,s),this.bo
       state.errors = 0;
       state.lastArrowCount = null;
       state.lastPlayerCount = null;
+      state.lastArrowKeys = [];
       return true;
     }
   };
